@@ -166,6 +166,14 @@ while `recognized_text` keeps the ASR Hanzi. `GET /api/pronunciation-zh/reading`
 provides tone-marked pinyin for the practice page. `POST /api/pronunciation-zh/coach`
 uses Ollama if configured.
 
+The dictionary search may send pinyin instead of Hanzi. `GET /api/pronunciation-zh/hanzi`
+turns it into Hanzi the way a pinyin keyboard picks its first candidate
+(`Wǒ xiǎng qù Yuènán` → 我想去越南, `wo ai ni` → 我爱你; tone marks, tone numbers or none),
+and `/pitch-accent` and `/text-guide` accept pinyin the same way. The lexicon
+(`app/constants/zh_pinyin_words.tsv.gz`, ~133,000 words from jieba's dictionary with
+their frequency, HSK levels and pypinyin readings) is rebuilt with
+`scripts/build_zh_pinyin_words.py`.
+
 The pronunciation score measures agreement with the ASR transcript rather than
 independently verified articulation. Rhythm uses CTC-aligned syllable durations;
 intonation compares start/middle/end F0 with each Mandarin tone contour. Both are

@@ -261,3 +261,40 @@ def test_evaluate_reports_coach_error_instead_of_failing(monkeypatch):
 def test_evaluate_rejects_unknown_coach_lang(monkeypatch):
     client, _ = _client(monkeypatch)
     assert _post(client, "/zh/evaluate", coach="true", lang="xx").status_code == 400
+
+
+# --- pinyin from the dictionary search --------------------------------------
+
+def _routes():
+    app = FastAPI()
+    app.include_router(chinese_routes.router, prefix="/zh")
+    return TestClient(app)
+
+
+def test_hanzi_spells_pinyin_and_keeps_hanzi():
+    client = _routes()
+    r = client.get("/zh/hanzi", params={"text": "Wǒ xiǎng qù Yuènán"})
+    assert r.status_code == 200, r.text
+    assert r.json() == {"success": True, "input": "Wǒ xiǎng qù Yuènán", "text": "我想去越南"}
+    assert client.get("/zh/hanzi", params={"text": " 你好 "}).json()["text"] == "你好"
+    assert client.get("/zh/hanzi", params={"text": "fiao4"}).status_code == 404
+    assert client.get("/zh/hanzi", params={"text": "wo " * 85}).status_code == 200  # 255 chars
+
+
+def test_pitch_accent_and_text_guide_read_pinyin_as_hanzi(monkeypatch):
+    client = _routes()
+    body = client.get("/zh/pitch-accent", params={"text": "yuenan"}).json()
+    assert body["text"] == "越南"
+    assert [p["hanzi"] for p in body["pattern"]] == ["越", "南"]
+    assert client.get("/zh/pitch-accent", params={"text": "fiao4"}).status_code == 400
+
+    seen = []
+
+    async def fake_guide(text, settings, lang="vi", target_lang="ja"):
+        seen.append(text)
+        return types.SimpleNamespace(meaning="Việt Nam", guide="…")
+
+    monkeypatch.setattr(chinese_routes, "generate_text_reading_guide", fake_guide)
+    r = client.get("/zh/text-guide", params={"text": "Yuènán", "lang": "vi"})
+    assert r.status_code == 200, r.text
+    assert seen == ["越南"]

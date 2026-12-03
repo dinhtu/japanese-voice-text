@@ -17,6 +17,7 @@ from app.services.coaching import (
     generate_text_reading_guide,
 )
 from app.services.chinese_asr import ChineseASRService, get_chinese_asr_service
+from app.services.chinese_pinyin import hanzi_for_pinyin
 from app.services.chinese_text import chinese_pitch_pattern, normalize_chinese
 from app.services.chinese_use_cases import EvaluateChineseUseCase, score_chinese
 from app.services.cjk_evaluate_v2 import AsrUnavailableError, evaluate_v2, measure_locked
@@ -37,14 +38,38 @@ def chinese_reading(text: str = Query(..., min_length=1, max_length=200)) -> dic
     return {"reading": " ".join(lazy_pinyin(target, style=Style.TONE))}
 
 
+def _as_hanzi(text: str) -> str | None:
+    """The text itself when it has Hanzi; else the Hanzi its pinyin spells (`wo` -> 我),
+    or None."""
+    text = text.strip()
+    if normalize_chinese(text):
+        return text
+    return hanzi_for_pinyin(text)
+
+
+@router.get("/hanzi")
+def chinese_hanzi(text: str = Query(..., min_length=1, max_length=255)) -> dict:
+    """Pinyin (tone marks, tone numbers or none) -> Hanzi, the way a pinyin keyboard picks
+    its first candidate (`Wǒ xiǎng qù Yuènán` -> 我想去越南); text with Hanzi is returned as it
+    is. For the dictionary search, whose `text` (max 255) may be pinyin. 404 when the text is
+    not pinyin or spells no known words."""
+    hanzi = _as_hanzi(text)
+    if not hanzi:
+        raise HTTPException(404, "No Chinese word found for this pinyin.")
+    return {"success": True, "input": text.strip(), "text": hanzi}
+
+
 @router.get("/pitch-accent")
 def chinese_pitch_accent(text: str = Query(..., min_length=1, max_length=200)) -> dict:
-    pattern = chinese_pitch_pattern(text)
+    """Hanzi or pinyin (`wǒ`, `wo3`, `wo ai ni`): pinyin is read as the Hanzi it spells, which
+    `text` and each pattern item's `hanzi` return."""
+    hanzi = _as_hanzi(text)
+    pattern = chinese_pitch_pattern(hanzi) if hanzi else []
     if not pattern:
         raise HTTPException(400, "No Chinese characters found.")
     return {
         "success": True,
-        "text": text.strip(),
+        "text": hanzi,
         "reading": " ".join(item["mora"] for item in pattern),
         "pattern": pattern,
     }
@@ -252,6 +277,8 @@ async def get_chinese_text_guide(
     text = text.strip()
     if not text:
         raise HTTPException(status_code=400, detail="Field 'text' must not be empty.")
+    # Pinyin from the dictionary search (`wo`): the guide is about the Hanzi it spells.
+    text = _as_hanzi(text) or text
 
     try:
         result = await generate_text_reading_guide(text, settings, lang=lang, target_lang="zh")
